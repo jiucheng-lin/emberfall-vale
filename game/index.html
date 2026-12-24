@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emberfall Vale — an open-world adventure</title>
+<style>
+html,body{margin:0;height:100%;background:#141021;overflow:hidden;font-family:Georgia,serif}
+#wrap{display:flex;align-items:center;justify-content:center;height:100%}
+canvas{box-shadow:0 20px 60px rgba(0,0,0,.6);border-radius:8px;max-width:100vw;max-height:100vh}
+</style></head><body><div id="wrap"><canvas id="c" width="960" height="600"></canvas></div>
+<script>
+'use strict';
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+const W=960,H=600,MW=2600,MH=1900;
+let seed=1234567;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
+const rr=(a,b)=>a+rnd()*(b-a);
+// ---- world generation ----
+const trees=[],rocks=[],flowers=[],houses=[];
+for(let i=0;i<340;i++){const px=rr(60,MW-60),py=rr(60,MH-60);
+  if(Math.hypot(px-1300,py-950)<260)continue;               // village clearing
+  if(px>1750&&py>1150&&px<2450&&py<1750)continue;           // lake
+  trees.push({x:px,y:py,s:rr(.7,1.5),pine:py<520||rnd()<.3,hue:rr(-14,14)});}
+for(let i=0;i<90;i++)rocks.push({x:rr(50,MW-50),y:rr(50,MH-50),s:rr(.5,1.6)});
+for(let i=0;i<500;i++)flowers.push({x:rr(30,MW-30),y:rr(30,MH-30),c:['#ffd166','#ef476f','#f8f7ff','#c77dff'][i%4]});
+[[1150,820],[1450,800],[1180,1080],[1480,1070],[1310,760]].forEach((p,i)=>houses.push({x:p[0],y:p[1],w:110,h:84,c:['#e8c39e','#d9a679','#e6b8a2','#cdb4db','#f2cc8f'][i]}));
+const shards=[];for(let i=0;i<12;i++)shards.push({x:rr(140,MW-140),y:rr(140,MH-140),got:false,bob:rr(0,6)});
+const npcs=[
+ {x:1300,y:920,name:'Elder Maren',c:'#7b5ea7',q:0,line:'The Star Shards fell across the Vale. Gather all 12, wanderer.'},
+ {x:1180,y:980,name:'Bram the Smith',c:'#b5651d',q:1,line:'Slimes plague the east road. Fell 6 of them for me.'},
+ {x:1440,y:960,name:'Sister Wren',c:'#2a9d8f',q:2,line:'Light the 3 shrines — north peak, west wood, south shore.'}];
+const shrines=[{x:1300,y:180,lit:false,n:'North Peak Shrine'},{x:240,y:950,lit:false,n:'West Wood Shrine'},{x:1300,y:1720,lit:false,n:'South Shore Shrine'}];
+let slimes=[];function spawnSlimes(){slimes=[];for(let i=0;i<14;i++){const a=rr(0,6.28),d=rr(500,1050);
+  slimes.push({x:Math.min(MW-80,Math.max(80,1300+Math.cos(a)*d)),y:Math.min(MH-80,Math.max(80,950+Math.sin(a)*d)),hp:3,t:rr(0,9),vx:0,vy:0});}}
+spawnSlimes();
+// ---- state ----
+let mode='title',t=0,dayT=.32,msg='',msgT=0,dialog=null,win=false;
+const P={x:1300,y:1010,vx:0,vy:0,dir:1,hp:10,maxhp:10,stam:100,atk:0,hurt:0,walk:0};
+const Q={shards:0,slimes:0,shrines:0};
+const keys={};let cam={x:0,y:0};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+  if([' ','arrowup','arrowdown'].includes(e.key.toLowerCase()))e.preventDefault();
+  if(mode==='title'&&(e.key==='Enter'||e.key===' '))mode='play';
+  else if(mode==='play'&&e.key.toLowerCase()==='p')mode='pause';
+  else if(mode==='pause'&&e.key.toLowerCase()==='p')mode='play';
+  if(mode==='play'&&e.key.toLowerCase()==='e')interact();
+  if(mode==='play'&&e.key===' '&&P.atk<=0){P.atk=.32;sfx(220,.08,'square');hitSlimes();}
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('click',()=>{if(mode==='title')mode='play';else if(mode==='play')interact();});
+// ---- audio ----
+let AC=null;function sfx(f,d,type){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+  const o=AC.createOscillator(),g=AC.createGain();o.type=type||'sine';o.frequency.value=f;
+  g.gain.setValueAtTime(.12,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+  o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d);}catch(e){}}
+function say(s){msg=s;msgT=4;}
+function interact(){
+  for(const n of npcs)if(Math.hypot(P.x-n.x,P.y-n.y)<64){dialog=n;sfx(520,.12);return;}
+  for(const s of shrines)if(!s.lit&&Math.hypot(P.x-s.x,P.y-s.y)<70){s.lit=true;Q.shrines++;sfx(880,.4);say(s.n+' lit! ('+Q.shrines+'/3)');checkWin();return;}
+  dialog=null;}
+function hitSlimes(){for(const s of slimes){if(s.hp>0&&Math.hypot(P.x-s.x,P.y-s.y)<78){s.hp--;s.vx=(s.x-P.x)*3;s.vy=(s.y-P.y)*3;
+  if(s.hp<=0){Q.slimes++;sfx(160,.25,'sawtooth');say('Slime felled ('+Math.min(Q.slimes,6)+'/6)');checkWin();}else sfx(330,.1);}}}
+function checkWin(){if(Q.shards>=12&&Q.slimes>=6&&Q.shrines>=3&&!win){win=true;mode='victory';sfx(660,.6);setTimeout(()=>sfx(990,.8),200);}}
+function solid(px,py){for(const h of houses)if(px>h.x-h.w/2&&px<h.x+h.w/2&&py>h.y-h.h/2+18&&py<h.y+h.h/2)return true;
+  if(px>1800&&px<2400&&py>1200&&py<1700)return true;return px<40||py<40||px>MW-40||py>MH-40;}
+// ---- update ----
+function update(dt){t+=dt;dayT=(dayT+dt/240)%1;if(msgT>0)msgT-=dt;
+  if(mode!=='play')return;
+  let dx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+  let dy=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+  const run=(keys['shift'])&&P.stam>2&&(dx||dy);
+  const sp=run?330:205;if(run)P.stam=Math.max(0,P.stam-32*dt);else P.stam=Math.min(100,P.stam+20*dt);
+  if(dx||dy){const m=Math.hypot(dx,dy);dx/=m;dy/=m;if(dx)P.dir=Math.sign(dx);P.walk+=dt*(run?13:9);
+    const nx=P.x+dx*sp*dt,ny=P.y+dy*sp*dt;
+    if(!solid(nx,P.y))P.x=nx;if(!solid(P.x,ny))P.y=ny;dialog=null;}
+  if(P.atk>0)P.atk-=dt;if(P.hurt>0)P.hurt-=dt;
+  for(const s of shards)if(!s.got&&Math.hypot(P.x-s.x,P.y-s.y)<34){s.got=true;Q.shards++;sfx(1180,.3);say('Star Shard '+Q.shards+'/12');checkWin();}
+  for(const s of slimes){if(s.hp<=0)continue;s.t+=dt;
+    const d=Math.hypot(P.x-s.x,P.y-s.y);
+    if(d<300&&d>40){s.x+=(P.x-s.x)/d*62*dt;s.y+=(P.y-s.y)/d*62*dt;}
+    s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.86;s.vy*=.86;
+    if(d<42&&P.hurt<=0){P.hp--;P.hurt=1;sfx(120,.3,'sawtooth');say('Ouch! HP '+P.hp);
+      if(P.hp<=0){P.hp=P.maxhp;P.x=1300;P.y=1010;say('You wake in the village, bruised but alive.');}}}
+  cam.x=Math.max(0,Math.min(MW-W,P.x-W/2));cam.y=Math.max(0,Math.min(MH-H,P.y-H/2));}
+// ---- drawing ----
+function biome(px,py){if(py<430)return'#dfe9f5';if(px<620)return'#5d8a5a';if(px>1950&&py<800)return'#e6c98a';return'#7fb069';}
+function drawWorld(){const sx=cam.x,sy=cam.y;
+  for(let gy=0;gy<H;gy+=60)for(let gx=0;gx<W;gx+=60){x.fillStyle=biome(sx+gx,sy+gy);x.fillRect(gx,gy,61,61);}
+  // lake
+  x.fillStyle='#4a90c4';x.beginPath();x.ellipse(2100-sx,1450-sy,320,260,0,0,7);x.fill();
+  x.fillStyle='rgba(255,255,255,.35)';for(let i=0;i<8;i++){const lx=1850+((i*173+t*22)%500)-sx,ly=1280+((i*97)%340)-sy;x.fillRect(lx,ly,34,3);}
+  // roads
+  x.strokeStyle='#cbb27a';x.lineWidth=34;x.lineCap='round';x.beginPath();
+  x.moveTo(1300-sx,60-sy);x.lineTo(1300-sx,950-sy);x.lineTo(240-sx,950-sy);x.moveTo(1300-sx,950-sy);
+  x.lineTo(1300-sx,1780-sy);x.moveTo(1300-sx,950-sy);x.lineTo(2350-sx,950-sy);x.stroke();
+  for(const f of flowers){const fx=f.x-sx,fy=f.y-sy;if(fx<-10||fy<-10||fx>W+10||fy>H+10)continue;x.fillStyle=f.c;x.beginPath();x.arc(fx,fy,3,0,7);x.fill();}
+  const ents=[];
+  for(const tr of trees)ents.push({y:tr.y,f:()=>drawTree(tr.x-sx,tr.y-sy,tr)});
+  for(const r of rocks)ents.push({y:r.y,f:()=>{x.fillStyle='#8d99ae';x.beginPath();x.ellipse(r.x-sx,r.y-sy,20*r.s,14*r.s,0,0,7);x.fill();
+    x.fillStyle='#aeb8c6';x.beginPath();x.ellipse(r.x-sx-5*r.s,r.y-sy-5*r.s,12*r.s,8*r.s,0,0,7);x.fill();}});
+  for(const h of houses)ents.push({y:h.y+h.h/2,f:()=>drawHouse(h.x-sx,h.y-sy,h)});
+  for(const s of shrines)ents.push({y:s.y,f:()=>drawShrine(s.x-sx,s.y-sy,s)});
+  for(const n of npcs)ents.push({y:n.y,f:()=>drawPerson(n.x-sx,n.y-sy,n.c,0,false,n.name)});
+  for(const s of slimes)if(s.hp>0)ents.push({y:s.y,f:()=>drawSlime(s.x-sx,s.y-sy,s)});
+  ents.push({y:P.y,f:()=>drawPerson(P.x-sx,P.y-sy,'#e63946',P.walk,true,'')});
+  ents.sort((a,b)=>a.y-b.y).forEach(e=>e.f());
+  for(const s of shards){if(s.got)continue;const px=s.x-sx,py=s.y-sy+Math.sin(t*3+s.bob)*6;
+    if(px<-30||py<-30||px>W+30||py>H+30)continue;
+    x.save();x.translate(px,py);x.rotate(t*2+s.bob);x.fillStyle='#ffe45e';x.shadowColor='#ffd60a';x.shadowBlur=16;
+    x.beginPath();for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?6:15;x.lineTo(Math.cos(a)*r,Math.sin(a)*r);}x.closePath();x.fill();x.restore();}
+  // day/night tint
+  const night=Math.max(0,Math.sin((dayT-.72)*Math.PI*2))*.42;
+  if(night>0){x.fillStyle='rgba(16,18,54,'+night+')';x.fillRect(0,0,W,H);}
+  const dusk=Math.max(0,1-Math.abs(dayT-.72)*9)*.18;
+  if(dusk>0){x.fillStyle='rgba(255,120,40,'+dusk+')';x.fillRect(0,0,W,H);}}
+function drawTree(px,py,tr){if(px<-70||py<-90||px>W+70||py>H+40)return;const s=tr.s;
+  x.fillStyle='rgba(0,0,0,.18)';x.beginPath();x.ellipse(px,py+4,20*s,7*s,0,0,7);x.fill();
+  x.fillStyle='#6f4e37';x.fillRect(px-4*s,py-16*s,8*s,18*s);
+  if(tr.pine){x.fillStyle='#2d6a4f';for(let i=0;i<3;i++){x.beginPath();x.moveTo(px-(26-i*6)*s,py-(12+i*17)*s);
+    x.lineTo(px+(26-i*6)*s,py-(12+i*17)*s);x.lineTo(px,py-(44+i*17)*s);x.closePath();x.fill();}}
+  else{x.fillStyle='hsl('+(105+tr.hue)+',42%,36%)';x.beginPath();x.arc(px,py-34*s,26*s,0,7);x.fill();
+    x.fillStyle='hsl('+(105+tr.hue)+',48%,45%)';x.beginPath();x.arc(px-10*s,py-44*s,17*s,0,7);x.fill();}}
+function drawHouse(px,py,h){x.fillStyle='rgba(0,0,0,.2)';x.fillRect(px-h.w/2+6,py+h.h/2-8,h.w,10);
+  x.fillStyle=h.c;x.fillRect(px-h.w/2,py-h.h/2,h.w,h.h);
+  x.fillStyle='#9d4e2e';x.beginPath();x.moveTo(px-h.w/2-12,py-h.h/2);x.lineTo(px+h.w/2+12,py-h.h/2);x.lineTo(px,py-h.h/2-46);x.closePath();x.fill();
+  x.fillStyle='#5b3a29';x.fillRect(px-13,py+6,26,36);
+  x.fillStyle='#ffe9a3';x.fillRect(px-h.w/2+14,py-16,20,20);x.fillRect(px+h.w/2-34,py-16,20,20);}
+function drawShrine(px,py,s){x.fillStyle='#6c757d';x.fillRect(px-26,py-8,52,14);x.fillRect(px-8,py-58,16,52);
+  x.fillStyle=s.lit?'#ffd60a':'#495057';x.shadowColor='#ffd60a';x.shadowBlur=s.lit?26:0;
+  x.beginPath();x.arc(px,py-70,13,0,7);x.fill();x.shadowBlur=0;
+  x.fillStyle='#fff';x.font='13px Georgia';x.textAlign='center';x.fillText(s.lit?'✦ lit':'E: light shrine',px,py+24);}
+function drawPerson(px,py,c,walk,isP,name){const bob=Math.sin(walk)*3;
+  x.fillStyle='rgba(0,0,0,.25)';x.beginPath();x.ellipse(px,py+16,15,5,0,0,7);x.fill();
+  x.strokeStyle='#333';x.lineWidth=5;x.beginPath();
+  x.moveTo(px-5,py+2);x.lineTo(px-5+Math.sin(walk)*7,py+16);x.moveTo(px+5,py+2);x.lineTo(px+5-Math.sin(walk)*7,py+16);x.stroke();
+  x.fillStyle=c;x.beginPath();x.ellipse(px,py-8+bob*.4,13,17,0,0,7);x.fill();
+  x.fillStyle='#f2c9a0';x.beginPath();x.arc(px,py-32+bob*.4,10,0,7);x.fill();
+  x.fillStyle=isP?'#3a2e39':'#5b4636';x.beginPath();x.arc(px,py-36+bob*.4,10,Math.PI,0);x.fill();
+  if(isP){x.strokeStyle='#d9dee6';x.lineWidth=4;const sw=P.atk>0?Math.sin((.32-P.atk)/.32*Math.PI)*1.6:0;
+    x.beginPath();x.moveTo(px+P.dir*12,py-12);x.lineTo(px+P.dir*(12+Math.cos(sw)*26),py-12-Math.sin(sw)*26-8);x.stroke();
+    if(P.hurt>0&&Math.floor(t*14)%2){x.fillStyle='rgba(255,60,60,.5)';x.beginPath();x.arc(px,py-14,20,0,7);x.fill();}}
+  if(name){x.fillStyle='rgba(0,0,0,.55)';const w=x.measureText(name).width+16;x.fillRect(px-w/2,py-66,w,20);
+    x.fillStyle='#fff';x.font='13px Georgia';x.textAlign='center';x.fillText(name,px,py-52);}}
+function drawSlime(px,py,s){const sq=1+Math.sin(s.t*7)*.14;
+  x.fillStyle='rgba(0,0,0,.2)';x.beginPath();x.ellipse(px,py+12,18,6,0,0,7);x.fill();
+  x.fillStyle='#52b788';x.beginPath();x.ellipse(px,py,20*sq,16/sq,0,Math.PI,0);x.lineTo(px+20*sq,py+12);x.lineTo(px-20*sq,py+12);x.closePath();x.fill();
+  x.fillStyle='#1b4332';x.beginPath();x.arc(px-7,py-4,3,0,7);x.arc(px+7,py-4,3,0,7);x.fill();
+  x.fillStyle='#081c15';x.fillRect(px-18,py-30,36,5);x.fillStyle='#95d5b2';x.fillRect(px-18,py-30,36*s.hp/3,5);}
+function hud(){
+  x.fillStyle='rgba(20,14,34,.78)';x.fillRect(14,14,238,104);
+  x.strokeStyle='#e9c46a';x.lineWidth=2;x.strokeRect(14,14,238,104);
+  x.fillStyle='#fff';x.font='bold 16px Georgia';x.textAlign='left';x.fillText('Emberfall Vale',26,38);
+  x.font='14px Georgia';
+  x.fillText('✦ Star Shards  '+Q.shards+'/12',26,62);
+  x.fillText('⚔ Slimes felled  '+Math.min(Q.slimes,6)+'/6',26,82);
+  x.fillText('♨ Shrines lit  '+Q.shrines+'/3',26,102);
+  // hearts + stamina
+  for(let i=0;i<P.maxhp;i++){x.fillStyle=i<P.hp?'#ef476f':'#4a4258';x.font='15px Georgia';x.fillText('♥',18+i*20,142);}
+  x.fillStyle='#2b2438';x.fillRect(16,150,180,9);x.fillStyle='#ffd166';x.fillRect(16,150,180*P.stam/100,9);
+  // minimap
+  const mw=168,mh=124,mx=W-mw-14,my=14;
+  x.fillStyle='rgba(20,14,34,.8)';x.fillRect(mx,my,mw,mh);x.strokeStyle='#e9c46a';x.strokeRect(mx,my,mw,mh);
+  x.fillStyle='#4a90c4';x.beginPath();x.ellipse(mx+2100/MW*mw,my+1450/MH*mh,20,16,0,0,7);x.fill();
+  x.fillStyle='#f2cc8f';x.fillRect(mx+1300/MW*mw-3,my+950/MH*mh-3,6,6);
+  for(const s of shrines){x.fillStyle=s.lit?'#ffd60a':'#adb5bd';x.beginPath();x.arc(mx+s.x/MW*mw,my+s.y/MH*mh,3.4,0,7);x.fill();}
+  for(const s of shards)if(!s.got){x.fillStyle='#ffe45e';x.fillRect(mx+s.x/MW*mw-1.6,my+s.y/MH*mh-1.6,3.2,3.2);}
+  x.fillStyle='#ef476f';x.beginPath();x.arc(mx+P.x/MW*mw,my+P.y/MH*mh,4,0,7);x.fill();
+  x.strokeStyle='rgba(255,255,255,.7)';x.lineWidth=1;x.strokeRect(mx+cam.x/MW*mw,my+cam.y/MH*mh,W/MW*mw,H/MH*mh);
+  const hr=Math.floor(dayT*24),mn=Math.floor((dayT*24-hr)*60);
+  x.fillStyle='#fff';x.font='13px Georgia';x.textAlign='right';
+  x.fillText((dayT>.28&&dayT<.75?'☀ ':'☾ ')+String(hr).padStart(2,'0')+':'+String(mn).padStart(2,'0'),W-16,my+mh+20);
+  x.textAlign='center';x.font='13px Georgia';x.fillStyle='rgba(255,255,255,.85)';
+  x.fillText('WASD move · Shift sprint · Space attack · E talk / light shrine · P pause',W/2,H-12);
+  if(msgT>0){x.font='bold 19px Georgia';x.fillStyle='rgba(0,0,0,.6)';const w=x.measureText(msg).width+36;
+    x.fillRect(W/2-w/2,H-72,w,36);x.fillStyle='#ffe9a3';x.fillText(msg,W/2,H-48);}
+  if(dialog){x.fillStyle='rgba(20,14,34,.92)';x.fillRect(90,H-150,W-180,92);
+    x.strokeStyle='#e9c46a';x.strokeRect(90,H-150,W-180,92);
+    x.fillStyle='#e9c46a';x.font='bold 17px Georgia';x.textAlign='left';x.fillText(dialog.name,116,H-120);
+    x.fillStyle='#fff';x.font='16px Georgia';x.fillText(dialog.line,116,H-92);
+    const prog=[Q.shards+'/12 shards',Math.min(Q.slimes,6)+'/6 slimes',Q.shrines+'/3 shrines'][dialog.q];
+    x.fillStyle='#95d5b2';x.fillText('Progress: '+prog,116,H-68);}}
+function title(){cam.x=820;cam.y=650;drawWorld();
+  x.fillStyle='rgba(14,10,26,.55)';x.fillRect(0,0,W,H);
+  x.textAlign='center';x.fillStyle='#ffe9a3';x.font='bold 64px Georgia';x.fillText('EMBERFALL VALE',W/2,190);
+  x.fillStyle='#fff';x.font='20px Georgia';
+  x.fillText('An open world of villages, shrines and fallen stars',W/2,232);
+  x.font='17px Georgia';
+  x.fillText('Gather 12 Star Shards · Fell 6 slimes · Light 3 shrines',W/2,300);
+  x.fillText('WASD / arrows move · Shift sprint · Space attack · E interact',W/2,332);
+  x.fillStyle='#ffd166';x.font='bold 22px Georgia';
+  if(Math.floor(t*1.6)%2===0)x.fillText('Press Enter or click to begin',W/2,420);}
+function victory(){drawWorld();x.fillStyle='rgba(14,10,26,.62)';x.fillRect(0,0,W,H);x.textAlign='center';
+  x.fillStyle='#ffe45e';x.font='bold 54px Georgia';x.fillText('✦ THE VALE SHINES AGAIN ✦',W/2,220);
+  x.fillStyle='#fff';x.font='20px Georgia';
+  x.fillText('12 Star Shards gathered · '+Q.slimes+' slimes felled · 3 shrines lit',W/2,285);
+  x.fillText('Elder Maren: "The stars remember your name, wanderer."',W/2,330);}
+// screenshot hooks
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot==='world'){mode='play';P.x=1750;P.y=700;Q.shards=5;Q.slimes=3;Q.shrines=1;shards.slice(0,5).forEach(s=>s.got=true);shrines[0].lit=true;}
+if(shot==='quest'){mode='play';P.x=1300;P.y=975;dialog=npcs[0];Q.shards=4;shards.slice(0,4).forEach(s=>s.got=true);}
+if(shot==='victory'){mode='victory';win=true;Q.shards=12;Q.slimes=9;Q.shrines=3;shards.forEach(s=>s.got=true);shrines.forEach(s=>s.lit=true);}
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);
+  if(mode==='title')title();
+  else if(mode==='victory')victory();
+  else{drawWorld();hud();if(mode==='pause'){x.fillStyle='rgba(10,8,20,.55)';x.fillRect(0,0,W,H);
+    x.fillStyle='#fff';x.font='bold 40px Georgia';x.textAlign='center';x.fillText('Paused — P to resume',W/2,H/2);}}
+  requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+</script></body></html>
